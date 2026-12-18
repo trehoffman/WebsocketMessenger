@@ -20,6 +20,7 @@ function WebsocketMessenger(options) {
         clear: document.querySelector('button.clear'),
         pause: document.querySelector('button.pause'),
         sortOrder: document.querySelector('select.sort-order'),
+        sound: document.querySelector('button.sound'),
         jumpToNew: document.querySelector('button.jump-to-new'),
         container: document.querySelector('.middle-section'),
         log: document.querySelector('.log'),
@@ -44,6 +45,9 @@ function WebsocketMessenger(options) {
     me.unread = [];                // entries that arrived while out of view
     me.slideAnimations = new Set(); // in-flight slide-in animations
     me.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    me.soundOn = true;
+    me.audio = null;               // AudioContext, created on first user interaction
+    me.lastSoundAt = {};           // per-sound timestamps, to thin out bursts
 
     me.init = function() {
         me.connection_string_history = me.loadList('connection_string_history');
@@ -51,6 +55,24 @@ function WebsocketMessenger(options) {
         me.putConnectionStringHistory();
         me.setStatus('closed');
         me.setOrder(localStorage.getItem('sort_order') === 'desc' ? 'desc' : 'asc');
+        me.setSoundOn(localStorage.getItem('sound_on') !== 'false');
+
+        me.elements.sound.addEventListener('click', function() {
+            me.setSoundOn(!me.soundOn);
+            try {
+                localStorage.setItem('sound_on', String(me.soundOn));
+            } catch (err) {
+                console.error(err);
+            }
+            if (me.soundOn) {
+                me.playSound('sent');   // a quick preview so you know it's on
+            }
+        });
+
+        // browsers only allow audio after the user interacts with the page
+        ['pointerdown', 'keydown'].forEach(function(type) {
+            document.addEventListener(type, me.unlockAudio, { capture: true });
+        });
         me.updateCount();
 
         me.elements.connectForm.addEventListener('submit', function(e) {
@@ -153,6 +175,7 @@ function WebsocketMessenger(options) {
 
         me.websocket.send(message);
         me.log(message, 'out');
+        me.playSound('sent');
         me.rememberSent(message);
         me.elements.message.value = '';
         me.elements.message.focus();
@@ -617,6 +640,68 @@ function WebsocketMessenger(options) {
         me.elements.notice.hidden = true;
     };
 
+    // ---- sounds ----
+
+    // each sound is a short sequence of tones: [frequency Hz, start s, length s]
+    me.SOUNDS = {
+        received:  { wave: 'sine',     gain: 0.12, notes: [[660, 0, 0.07], [880, 0.06, 0.09]] },
+        sent:      { wave: 'sine',     gain: 0.10, notes: [[880, 0, 0.06], [660, 0.05, 0.08]] },
+        connected: { wave: 'sine',     gain: 0.12, notes: [[523, 0, 0.1], [659, 0.09, 0.1], [784, 0.18, 0.16]] },
+        closed:    { wave: 'sine',     gain: 0.12, notes: [[523, 0, 0.12], [392, 0.11, 0.2]] },
+        error:     { wave: 'triangle', gain: 0.18, notes: [[220, 0, 0.12], [196, 0.15, 0.22]] }
+    };
+    me.SOUND_MIN_GAP = { received: 150, sent: 80 }; // ms; fast streams don't become a buzz
+
+    me.setSoundOn = function(on) {
+        me.soundOn = on;
+        me.elements.sound.textContent = on ? '🔔' : '🔕';
+        me.elements.sound.title = on ? 'Sounds on (click to mute)' : 'Sounds off (click to unmute)';
+        me.elements.sound.setAttribute('aria-pressed', String(on));
+    };
+
+    me.unlockAudio = function() {
+        var AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) {
+            return;
+        }
+        if (!me.audio) {
+            me.audio = new AudioContext();
+        }
+        if (me.audio.state === 'suspended') {
+            me.audio.resume();
+        }
+    };
+
+    me.playSound = function(name) {
+        var sound = me.SOUNDS[name];
+        if (!me.soundOn || !sound || !me.audio || me.audio.state !== 'running') {
+            return;
+        }
+        var now = performance.now();
+        if (now - (me.lastSoundAt[name] || 0) < (me.SOUND_MIN_GAP[name] || 0)) {
+            return;
+        }
+        me.lastSoundAt[name] = now;
+
+        var ctx = me.audio;
+        var start = ctx.currentTime + 0.01;
+        sound.notes.forEach(function(note) {
+            var osc = ctx.createOscillator();
+            var gain = ctx.createGain();
+            var t = start + note[1];
+            var length = note[2];
+            osc.type = sound.wave;
+            osc.frequency.value = note[0];
+            // quick fade in/out so the tones don't click
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.exponentialRampToValueAtTime(sound.gain, t + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+            osc.connect(gain).connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + length + 0.02);
+        });
+    };
+
     // ---- websocket ----
 
     me.isActive = function() {
@@ -646,6 +731,7 @@ function WebsocketMessenger(options) {
 
         ws.onopen = function() {
             me.log('Connected to ' + uri);
+            me.playSound('connected');
             me.addConnectionString(uri);
             if (current()) {
                 me.setStatus('open');
@@ -656,6 +742,8 @@ function WebsocketMessenger(options) {
         ws.onclose = function(e) {
             var detail = 'code ' + e.code + (e.reason ? ', ' + e.reason : '');
             me.log('Connection to ' + uri + ' closed (' + detail + ')', e.wasClean ? 'system' : 'error');
+            // an error event is always followed by close, so the error sound plays here once
+            me.playSound(e.wasClean ? 'closed' : 'error');
             if (current()) {
                 // keep an error status visible instead of overwriting it
                 me.setStatus(me.elements.status.dataset.state === 'error' ? 'error' : 'closed');
@@ -678,6 +766,7 @@ function WebsocketMessenger(options) {
                 data = '[binary data: ' + data.byteLength + ' bytes]';
             }
             me.log(data, 'in');
+            me.playSound('received');
         };
     };
 
