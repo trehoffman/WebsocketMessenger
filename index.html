@@ -1,36 +1,49 @@
 <!doctype html>
-<html>
+<html lang="en">
 	<head>
-		<title>Websocket Messenger</title>
 		<meta charset="utf-8"/>
 		<meta name="viewport" content="width=device-width, initial-scale=1.0">
+		<title>Websocket Messenger</title>
 		<link rel="icon" href="img/favicon.ico?v=1.0">
-		<link rel="stylesheet" href="css/w3.css"/>
 		<link rel="stylesheet" href="css/websocketmessenger.css"/>
 	</head>
 	<body>
-		<div class="top-section w3-container">
-			<div>
-				<h3>Websocket Messenger</h3>
-				<div>
-					<input class="connection-string w3-input" placeholder="enter connection string..." list="connectionstringhistory" autofocus />
-					<datalist id="connectionstringhistory"></datalist>
-					<button type="button" class="open w3-button w3-block">Open</button>
-				</div>
-				<div>
-					<input class="filter-text w3-input" placeholder="filter" />
-				</div>
+		<header class="top-section">
+			<h1>Websocket Messenger</h1>
+			<form class="connect-form">
+				<span class="status" data-state="closed" role="status" aria-live="polite">Disconnected</span>
+				<label for="connection-string" class="visually-hidden">Connection string</label>
+				<input id="connection-string" class="connection-string" type="text" placeholder="ws://localhost:8080" list="connectionstringhistory" autocomplete="off" spellcheck="false" autofocus />
+				<datalist id="connectionstringhistory"></datalist>
+				<button type="submit" class="open primary">Open</button>
+			</form>
+			<div class="toolbar">
+				<input type="search" class="filter-text" placeholder="Filter messages" aria-label="Filter messages" />
+				<span class="count" aria-live="polite"></span>
+				<label for="sort-order" class="visually-hidden">Sort order</label>
+				<select id="sort-order" class="sort-order" title="Where new messages appear">
+					<option value="asc">Newest at bottom</option>
+					<option value="desc">Newest at top</option>
+				</select>
+				<button type="button" class="pause" aria-pressed="false" title="Keep your place while new messages keep arriving">Pause</button>
+				<button type="button" class="clear">Clear</button>
 			</div>
-		</div>
-		<div class="middle-section w3-container w3-margin">
-			<ol class="log w3-ol" reversed></ol>
-		</div>
-		<div class="bottom-section w3-container">
-			<div class="message-entry">
-				<textarea class="w3-input w3-border message"></textarea>
-				<button type="button" class="send w3-button w3-block">Send</button>
+		</header>
+		<main class="middle-section">
+			<div class="jump-wrap">
+				<button type="button" class="jump-to-new hidden" aria-live="polite"></button>
 			</div>
-		</div>
+			<ol class="log" aria-label="Message log"></ol>
+			<p class="empty-state">No messages yet. Open a connection to get started.</p>
+		</main>
+		<footer class="bottom-section">
+			<p class="notice" role="alert" hidden></p>
+			<form class="send-form">
+				<label for="message" class="visually-hidden">Message</label>
+				<textarea id="message" class="message" rows="3" placeholder="Type a message. Enter to send, Shift+Enter for a new line, ↑/↓ for history."></textarea>
+				<button type="submit" class="send primary" disabled>Send</button>
+			</form>
+		</footer>
 		<script src="js/websocketmessenger.js"></script>
 		<script>
 			var websocketmessenger = new WebsocketMessenger();
